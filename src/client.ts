@@ -6,7 +6,7 @@ export type KvmAction = "start" | "stop" | "shutdown" | "restart";
 export type ClientOptions = {
   apiKey?: string;
   baseUrl?: string;
-  /** Public domain search service. Default: https://domain.kmerhosting.com */
+  /** Public domain search service. Default: https://api.kmerhosting.com */
   domainSearchUrl?: string;
   fetch?: typeof globalThis.fetch;
   /**
@@ -118,7 +118,7 @@ export class KmerHostingClient {
     setAutoRenew: (domainId: string, enabled: boolean, options?: MutationOptions) => this.mutate("PUT", `/v1/domains/${encode(domainId)}/auto-renew`, { enabled }, options),
     setNameservers: (domainId: string, nameServers: string[], options?: MutationOptions) => this.mutate("PUT", `/v1/domains/${encode(domainId)}/nameservers`, { nameServers }, options),
     /**
-     * Check availability and price of 1 to 20 domains. Public endpoint on domain.kmerhosting.com:
+     * Check availability and price of 1 to 20 domains. Public endpoint on api.kmerhosting.com:
      * no API key is sent; limited to 20 requests per IP per minute (a bulk search counts once).
      */
     search: (domains: string | string[], options?: RequestOptions) => this.searchDomains(domains, options),
@@ -183,7 +183,7 @@ export class KmerHostingClient {
     this.apiKey = options.apiKey ?? environmentApiKey() ?? "";
     if (!this.apiKey) throw new Error("Set KMERHOSTING_API_KEY or pass apiKey to KmerHostingClient.");
     this.baseUrl = trimBaseUrl(options.baseUrl ?? "https://api.kmerhosting.com");
-    this.domainSearchUrl = trimBaseUrl(options.domainSearchUrl ?? "https://domain.kmerhosting.com");
+    this.domainSearchUrl = trimBaseUrl(options.domainSearchUrl ?? "https://api.kmerhosting.com");
     this.fetchImpl = options.fetch ?? globalThis.fetch;
     if (!this.fetchImpl) throw new Error("A Fetch implementation is required.");
     const retry = options.retry === false ? { maxAttempts: 1 } : options.retry ?? {};
