@@ -39,4 +39,6 @@ Use only in a trusted server runtime. The SDK never stores a key.
 Source: https://github.com/KmerHosting/typescript-sdk
 API documentation: https://api.kmerhosting.com/docs
 
-License: Apache-2.0.
+## License
+
+The KmerHosting TypeScript SDK is free software under the [Apache License 2.0](https://github.com/KmerHosting/typescript-sdk/blob/main/LICENSE).
