@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { KmerHostingClient, KmerHostingError, RateLimitError } from "../src/index";
+import { KmerHostingClient, KmerHostingError, RateLimitError, findOperation, operationsByTag, spendsCredit } from "../src/index";
 
 const id = "22222222-2222-4222-8222-222222222222";
 const recordId = "33333333-3333-4333-8333-333333333333";
@@ -67,6 +67,12 @@ test("maps every public TypeScript SDK operation to the API contract", async () 
     { name: "kvm.snapshots.update", method: "PATCH", path: `/v1/kvm/instances/${id}/snapshots/${recordId}`, body: { name: "renamed" }, invoke: (c) => c.kvm.snapshots.update(id, recordId, { name: "renamed" }, { idempotencyKey: "snapshot-update-1" }) },
     { name: "kvm.snapshots.delete", method: "DELETE", path: `/v1/kvm/instances/${id}/snapshots/${recordId}`, invoke: (c) => c.kvm.snapshots.delete(id, recordId, { idempotencyKey: "snapshot-delete-1" }) },
     { name: "kvm.snapshots.rollback", method: "POST", path: `/v1/kvm/instances/${id}/snapshots/rollback`, body: { snapshotId: recordId }, invoke: (c) => c.kvm.snapshots.rollback(id, recordId, { idempotencyKey: "snapshot-rollback-1" }) },
+    { name: "billing.orders.list", method: "GET", path: "/v1/billing/orders", invoke: (c) => c.billing.orders.list() },
+    { name: "billing.orders.pay", method: "POST", path: "/v1/billing/orders/pay", body: { token: "pay-token" }, invoke: (c) => c.billing.orders.pay("pay-token", { idempotencyKey: "order-pay-1" }) },
+    { name: "billing.recharges.list", method: "GET", path: "/v1/billing/recharges", invoke: (c) => c.billing.recharges.list() },
+    { name: "billing.recharges.create", method: "POST", path: "/v1/billing/recharges", body: { amountUsd: 10, gateway: "notchpay", retryOf: [id] }, invoke: (c) => c.billing.recharges.create({ amountUsd: 10, gateway: "notchpay", retryOf: [id] }, { idempotencyKey: "recharge-1" }) },
+    { name: "billing.recharges.status", method: "GET", path: "/v1/billing/recharges/INV-1", invoke: (c) => c.billing.recharges.status("INV-1") },
+    { name: "billing.recharges.abandon", method: "POST", path: "/v1/billing/recharges/abandon", body: { topupIds: [id] }, invoke: (c) => c.billing.recharges.abandon([id], { idempotencyKey: "recharge-abandon-1" }) },
   ];
 
   for (const call of calls) {
@@ -82,7 +88,7 @@ test("maps every public TypeScript SDK operation to the API contract", async () 
       if (call.body !== undefined) expect(await request.json(), call.name).toEqual(call.body);
     }
   }
-  expect(calls).toHaveLength(42);
+  expect(calls).toHaveLength(48);
 });
 
 test("preserves structured API errors for SDK callers", async () => {
@@ -221,4 +227,56 @@ test("does not retry other errors and can be disabled", async () => {
   const off = retryClient([limited()], false);
   await expect(off.client.account.get()).rejects.toBeInstanceOf(RateLimitError);
   expect(off.requests).toHaveLength(1);
+});
+
+test("runs any operation by name: path parameters, GET members in the query, required fields", async () => {
+  const requests: Request[] = [];
+  const client = new KmerHostingClient({
+    apiKey: "kh_live_test",
+    baseUrl: "https://example.test",
+    fetch: async (input, init) => {
+      requests.push(new Request(input, init));
+      return Response.json({ data: { ok: true }, request_id: "test" });
+    },
+  });
+
+  await client.call("lxc.instances.read", { params: { serviceId: "a b/c" } });
+  expect(new URL(requests[0]!.url).pathname).toBe("/v1/lxc/instances/a%20b%2Fc");
+  expect(requests[0]!.headers.get("Idempotency-Key")).toBeNull();
+
+  await client.call("billing.orders.list", { body: { status: "pending" } });
+  expect(new URL(requests[1]!.url).search).toBe("?status=pending");
+  expect(requests[1]!.body).toBeNull();
+
+  await client.call("billing.orders.pay", { body: { token: "t" } });
+  expect(requests[2]!.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+
+  await expect(client.call("billing.orders.pay", {})).rejects.toThrow("the field token is required");
+  await expect(client.call("lxc.instances.read", {})).rejects.toThrow("the path parameter serviceId is missing");
+  await expect(client.call("no.such.operation")).rejects.toThrow("Unknown KmerHosting operation");
+  expect(requests).toHaveLength(3);
+});
+
+test("sends public operations without the API key and returns files as they came", async () => {
+  const requests: Request[] = [];
+  const client = new KmerHostingClient({
+    apiKey: "kh_live_test",
+    baseUrl: "https://example.test",
+    fetch: async (input, init) => {
+      requests.push(new Request(input, init));
+      return new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf" } });
+    },
+  });
+  await client.call("health");
+  expect(requests[0]!.headers.get("Authorization")).toBeNull();
+  const pdf = await client.callRaw("billing.documents.pdf", { params: { documentId: "INV-1" } });
+  expect(await pdf.text()).toBe("%PDF-1.7");
+  expect(requests[1]!.headers.get("Authorization")).toBe("Bearer kh_live_test");
+});
+
+test("lists operations by tag and tells purchases apart", () => {
+  expect(operationsByTag("billing").map((op) => op.name)).toContain("billing.orders.list");
+  expect(spendsCredit(findOperation("billing.orders.pay")!)).toBe(true);
+  expect(spendsCredit(findOperation("billing.recharges.create")!)).toBe(false);
+  expect(findOperation("billing.recharges.create")!.fields.map((field) => field.name)).toContain("retryOf");
 });
