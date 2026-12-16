@@ -1,5 +1,10 @@
 export {
   KmerHostingClient,
+  buildRequest,
+  findOperation,
+  operations,
+  operationsByTag,
+  spendsCredit,
   KmerHostingError,
   RateLimitError,
   type RetryOptions,
@@ -9,4 +14,9 @@ export {
   type MutationOptions,
   type RequestOptions,
   type KvmAction,
+  type CallArgs,
+  type Operation,
+  type OperationField,
+  type RechargeGateway,
+  type RechargeRequest,
 } from "./client.js";

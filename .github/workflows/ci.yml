@@ -14,4 +14,6 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
+      - name: Operation table matches the OpenAPI copy
+        run: python3 -I scripts/sync-operations.py openapi/openapi.json src/operations.ts && git diff --exit-code src/operations.ts
       - run: bun test && bun run typecheck && bun run build

@@ -1,7 +1,31 @@
+import { OPERATIONS, type Operation } from "./operations.js";
+
+export type { Operation, OperationField } from "./operations.js";
 export type ApiEnvelope<T = unknown> = { data: T; request_id: string };
 export type RequestOptions = { signal?: AbortSignal };
 export type MutationOptions = RequestOptions & { idempotencyKey?: string };
 export type KvmAction = "start" | "stop" | "shutdown" | "restart";
+export type RechargeGateway = "camerpay" | "paypal" | "notchpay" | "camerpay_momo";
+
+/** The arguments of `call`: path parameters, query members, a JSON body and the idempotency key. */
+export type CallArgs = RequestOptions & {
+  params?: Record<string, string | number>;
+  query?: Record<string, unknown>;
+  /** The JSON body. For a `GET`, its members go to the query. */
+  body?: Record<string, unknown>;
+  /** Reused for a change; one is made when omitted. */
+  idempotencyKey?: string;
+};
+
+export type RechargeRequest = {
+  amountUsd: number | string;
+  gateway: RechargeGateway;
+  /** Failed recharges (their ids) this one replaces. */
+  retryOf?: string[];
+  continueUrl?: string;
+  paymentCountry?: string;
+  paymentCurrency?: string;
+};
 
 export type ClientOptions = {
   apiKey?: string;
@@ -90,6 +114,70 @@ function encode(value: string): string {
   return encodeURIComponent(value);
 }
 
+/** Every operation of the API, in the order of its OpenAPI document. */
+export function operations(): readonly Operation[] {
+  return OPERATIONS;
+}
+
+/** The operation with this name or `operationId`. */
+export function findOperation(name: string): Operation | undefined {
+  return OPERATIONS.find((op) => op.name === name || op.id === name);
+}
+
+/** The operations of one tag (`Billing`, `LXC`...), compared without case. */
+export function operationsByTag(tag: string): Operation[] {
+  const wanted = tag.toLowerCase();
+  return OPERATIONS.filter((op) => op.tag.toLowerCase() === wanted);
+}
+
+/** Paid from the account credit: needs the `orders:write` scope. */
+export function spendsCredit(op: Operation): boolean {
+  return op.scope === "orders:write";
+}
+
+type BuiltRequest = { method: string; path: string; query: URLSearchParams; body?: Record<string, unknown>; idempotencyKey?: string; public: boolean };
+
+function appendQuery(query: URLSearchParams, name: string, value: unknown): void {
+  if (value === undefined || value === null) return;
+  if (Array.isArray(value)) {
+    for (const item of value) appendQuery(query, name, item);
+    return;
+  }
+  query.append(name, typeof value === "string" ? value : typeof value === "object" ? JSON.stringify(value) : String(value));
+}
+
+/** Builds the request of an operation. Missing path parameters and required fields are refused before anything is sent. */
+export function buildRequest(name: string, args: CallArgs = {}): BuiltRequest {
+  const op = findOperation(name);
+  if (!op) throw new Error(`Unknown KmerHosting operation: ${name}.`);
+  let path = op.path;
+  for (const param of op.params) {
+    const value = args.params?.[param];
+    if (value === undefined || value === null || String(value) === "") throw new Error(`${op.name}: the path parameter ${param} is missing.`);
+    path = path.replace(`{${param}}`, encode(String(value)));
+  }
+  const get = op.method === "GET" || op.method === "HEAD";
+  const queryMembers: Record<string, unknown> = { ...(args.query ?? {}), ...(get ? args.body ?? {} : {}) };
+  const body = get ? undefined : { ...(args.body ?? {}) };
+  const holder = get ? queryMembers : body ?? {};
+  for (const field of op.fields) {
+    if (field.required && holder[field.name] === undefined) throw new Error(`${op.name}: the field ${field.name} is required.`);
+  }
+  for (const field of op.query) {
+    if (field.required && queryMembers[field.name] === undefined) throw new Error(`${op.name}: the query member ${field.name} is required.`);
+  }
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(queryMembers)) appendQuery(query, key, value);
+  return {
+    method: op.method,
+    path,
+    query,
+    body,
+    idempotencyKey: op.write ? args.idempotencyKey ?? newIdempotencyKey() : undefined,
+    public: op.public,
+  };
+}
+
 function newIdempotencyKey(): string {
   if (typeof crypto?.randomUUID === "function") return crypto.randomUUID();
   return `kh_${Date.now()}_${Math.random().toString(36).slice(2, 18)}`;
@@ -170,6 +258,25 @@ export class KmerHostingClient {
     },
   };
 
+  /** Pending orders and credit recharges, failed ones included. */
+  readonly billing = {
+    orders: {
+      /** Pending orders, each with its payment link, until paid or failed after 14 days. */
+      list: (options?: RequestOptions) => this.call("billing.orders.list", options),
+      /** Pays a pending order from the account credit. Needs the `orders:write` scope. */
+      pay: (token: string, options?: MutationOptions) => this.call("billing.orders.pay", { ...options, body: { token } }),
+    },
+    recharges: {
+      /** Credit recharges, failed ones included. */
+      list: (options?: RequestOptions) => this.call("billing.recharges.list", options),
+      /** Starts a recharge and returns its payment link. `retryOf` retries failed recharges. */
+      create: (recharge: RechargeRequest, options?: MutationOptions) => this.call("billing.recharges.create", { ...options, body: { ...recharge } }),
+      status: (invoiceId: string, options?: RequestOptions) => this.call("billing.recharges.status", { ...options, params: { invoiceId } }),
+      /** Marks failed recharges abandoned. */
+      abandon: (topupIds: string[], options?: MutationOptions) => this.call("billing.recharges.abandon", { ...options, body: { topupIds } }),
+    },
+  };
+
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly domainSearchUrl: string;
@@ -191,6 +298,36 @@ export class KmerHostingClient {
     this.baseDelayMs = retry.baseDelayMs ?? 500;
     this.maxDelayMs = retry.maxDelayMs ?? 60_000;
     this.sleep = retry.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
+  /**
+   * Runs any operation of the API by its name or `operationId` and returns the parsed answer.
+   * The full list of operations is in the API reference: https://api.kmerhosting.com/docs
+   */
+  async call<T = ApiEnvelope>(name: string, args: CallArgs = {}): Promise<T> {
+    return this.parse<T>(await this.dispatch(name, args));
+  }
+
+  /** Like `call`, but returns the `Response` as it came, for files such as invoice PDFs. Throws on an error status. */
+  async callRaw(name: string, args: CallArgs = {}): Promise<Response> {
+    const response = await this.dispatch(name, args);
+    if (!response.ok) await this.parse(response);
+    return response;
+  }
+
+  private async dispatch(name: string, args: CallArgs): Promise<Response> {
+    const request = buildRequest(name, args);
+    const headers = new Headers({ Accept: "application/json" });
+    if (!request.public) headers.set("Authorization", `Bearer ${this.apiKey}`);
+    if (request.body !== undefined) headers.set("Content-Type", "application/json");
+    if (request.idempotencyKey) headers.set("Idempotency-Key", request.idempotencyKey);
+    const query = request.query.toString();
+    return this.send(`${this.baseUrl}${request.path}${query ? `?${query}` : ""}`, {
+      method: request.method,
+      headers,
+      body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      signal: args.signal,
+    });
   }
 
   /** Sends a request, retrying 429/502/503/504. The same init (including the Idempotency-Key header) is reused on every attempt. */
