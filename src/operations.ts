@@ -528,7 +528,7 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "POST",
   "path": "/v1/hosting/services",
   "tag": "Shared Hosting",
-  "summary": "Buy a hosting plan, paid from account credit",
+  "summary": "Buy a paid hosting plan for a domain you own, paid from account credit",
   "scope": "orders:write",
   "write": true,
   "public": false,
@@ -543,7 +543,17 @@ export const OPERATIONS: readonly Operation[] = [
    {
     "name": "primaryDomain",
     "type": "string",
-    "required": true
+    "required": false
+   },
+   {
+    "name": "domainMode",
+    "type": "string",
+    "required": false
+   },
+   {
+    "name": "includedDomainName",
+    "type": "string",
+    "required": false
    },
    {
     "name": "billingMonths",
@@ -558,6 +568,11 @@ export const OPERATIONS: readonly Operation[] = [
    {
     "name": "promoCode",
     "type": "string",
+    "required": false
+   },
+   {
+    "name": "dnsWarningAcknowledged",
+    "type": "boolean",
     "required": false
    }
   ]
@@ -777,7 +792,7 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "PUT",
   "path": "/v1/lxc/instances/{serviceId}/auto-renew",
   "tag": "LXC",
-  "summary": "Set LXC auto-renew",
+  "summary": "Set LXC auto-renew (not available for a Free VPS)",
   "scope": "lxc:subscription:write",
   "write": true,
   "public": false,
@@ -1320,6 +1335,20 @@ export const OPERATIONS: readonly Operation[] = [
   "fields": []
  },
  {
+  "name": "lxc.usage",
+  "id": "get_v1_lxc_usage",
+  "method": "GET",
+  "path": "/v1/lxc/usage",
+  "tag": "LXC",
+  "summary": "Last saved usage of each VPS of the account: processor, memory, disk and traffic",
+  "scope": "lxc:read",
+  "write": false,
+  "public": false,
+  "params": [],
+  "query": [],
+  "fields": []
+ },
+ {
   "name": "notifications.list",
   "id": "get_v1_notifications",
   "method": "GET",
@@ -1435,31 +1464,6 @@ export const OPERATIONS: readonly Operation[] = [
   "fields": []
  },
  {
-  "name": "referral.attach",
-  "id": "post_v1_referral_attach",
-  "method": "POST",
-  "path": "/v1/referral/attach",
-  "tag": "Account",
-  "summary": "Attach the account to a referral code",
-  "scope": "account:write",
-  "write": true,
-  "public": false,
-  "params": [],
-  "query": [],
-  "fields": [
-   {
-    "name": "referralCode",
-    "type": "string",
-    "required": true
-   },
-   {
-    "name": "referralSub",
-    "type": "string",
-    "required": false
-   }
-  ]
- },
- {
   "name": "support.tickets.list",
   "id": "get_v1_support_tickets",
   "method": "GET",
@@ -1568,33 +1572,6 @@ export const OPERATIONS: readonly Operation[] = [
   "fields": []
  },
  {
-  "name": "support.tickets.rate",
-  "id": "post_v1_support_tickets_ticketId_rating",
-  "method": "POST",
-  "path": "/v1/support/tickets/{ticketId}/rating",
-  "tag": "Support",
-  "summary": "Rate a closed support ticket",
-  "scope": "support:write",
-  "write": true,
-  "public": false,
-  "params": [
-   "ticketId"
-  ],
-  "query": [],
-  "fields": [
-   {
-    "name": "rating",
-    "type": "integer",
-    "required": true
-   },
-   {
-    "name": "comment",
-    "type": "string",
-    "required": false
-   }
-  ]
- },
- {
   "name": "support.attachments.read",
   "id": "get_v1_support_attachments_attachmentId",
   "method": "GET",
@@ -1676,38 +1653,13 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "GET",
   "path": "/v1/billing/refunds",
   "tag": "Billing",
-  "summary": "List refund requests",
+  "summary": "List refund requests (made in the Dashboard: 30 days for Shared Hosting, 72 hours for a first paid VPS)",
   "scope": "billing:read",
   "write": false,
   "public": false,
   "params": [],
   "query": [],
   "fields": []
- },
- {
-  "name": "billing.refunds.create",
-  "id": "post_v1_billing_refunds",
-  "method": "POST",
-  "path": "/v1/billing/refunds",
-  "tag": "Billing",
-  "summary": "Request a refund of a billing document",
-  "scope": "billing:write",
-  "write": true,
-  "public": false,
-  "params": [],
-  "query": [],
-  "fields": [
-   {
-    "name": "documentId",
-    "type": "string",
-    "required": true
-   },
-   {
-    "name": "reason",
-    "type": "string",
-    "required": false
-   }
-  ]
  },
  {
   "name": "billing.renewals.list",
@@ -1920,7 +1872,7 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "POST",
   "path": "/v1/billing/promo-quote",
   "tag": "Billing",
-  "summary": "Check a promo code against an amount",
+  "summary": "Check a promo code against an amount and a billing period",
   "scope": "billing:read",
   "write": false,
   "public": false,
@@ -1939,6 +1891,11 @@ export const OPERATIONS: readonly Operation[] = [
    },
    {
     "name": "amountMicros",
+    "type": "integer",
+    "required": false
+   },
+   {
+    "name": "months",
     "type": "integer",
     "required": false
    }
@@ -3737,7 +3694,7 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "POST",
   "path": "/v1/hosting/reseller/services",
   "tag": "Shared Hosting",
-  "summary": "Buy a Reseller Hosting plan, paid from account credit",
+  "summary": "Buy a Reseller Hosting plan for a domain you own, paid from account credit",
   "scope": "orders:write",
   "write": true,
   "public": false,
@@ -3752,7 +3709,7 @@ export const OPERATIONS: readonly Operation[] = [
    {
     "name": "primaryDomain",
     "type": "string",
-    "required": false
+    "required": true
    },
    {
     "name": "billingMonths",
@@ -3797,20 +3754,6 @@ export const OPERATIONS: readonly Operation[] = [
   "summary": "Partner status",
   "scope": "reseller:read",
   "write": false,
-  "public": false,
-  "params": [],
-  "query": [],
-  "fields": []
- },
- {
-  "name": "partner.activate",
-  "id": "post_v1_partner_activate",
-  "method": "POST",
-  "path": "/v1/partner/activate",
-  "tag": "Partner and Reseller",
-  "summary": "Activate the partner account once the agreement is signed",
-  "scope": "orders:write",
-  "write": true,
   "public": false,
   "params": [],
   "query": [],
@@ -4252,32 +4195,12 @@ export const OPERATIONS: readonly Operation[] = [
   "fields": []
  },
  {
-  "name": "affiliate.payouts.request",
-  "id": "post_v1_affiliate_payouts",
-  "method": "POST",
-  "path": "/v1/affiliate/payouts",
-  "tag": "Affiliate",
-  "summary": "Request a payout to a payout method set up in the dashboard",
-  "scope": "affiliate:payouts:write",
-  "write": true,
-  "public": false,
-  "params": [],
-  "query": [],
-  "fields": [
-   {
-    "name": "methodId",
-    "type": "string",
-    "required": true
-   }
-  ]
- },
- {
   "name": "lxc.domains.list",
   "id": "get_v1_lxc_instances_serviceId_domains",
   "method": "GET",
   "path": "/v1/lxc/instances/{serviceId}/domains",
   "tag": "LXC",
-  "summary": "Web domains routed to the VPS, the free subdomain limit and the IPv4 to point at",
+  "summary": "Web domains routed to the VPS and the IPv4 to point at",
   "scope": "lxc:read",
   "write": false,
   "public": false,
@@ -4293,7 +4216,7 @@ export const OPERATIONS: readonly Operation[] = [
   "method": "POST",
   "path": "/v1/lxc/instances/{serviceId}/domains",
   "tag": "LXC",
-  "summary": "Route a domain, or a free KmerHosting subdomain (free: true), to a port of the VPS with HTTPS",
+  "summary": "Route a domain you own to a port of the VPS with HTTPS (KmerHosting subdomains are no longer offered)",
   "scope": "domains:write",
   "write": true,
   "public": false,
@@ -4305,12 +4228,7 @@ export const OPERATIONS: readonly Operation[] = [
    {
     "name": "domain",
     "type": "string",
-    "required": false
-   },
-   {
-    "name": "free",
-    "type": "boolean",
-    "required": false
+    "required": true
    },
    {
     "name": "targetPort",

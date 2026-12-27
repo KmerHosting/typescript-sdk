@@ -71,7 +71,11 @@ export class KmerHostingError extends Error {
   }
 }
 
-/** Thrown for HTTP 429. `retryAfter` is the server-suggested wait in seconds, when sent. */
+/**
+ * Thrown for HTTP 429. `retryAfter` is the server-suggested wait in seconds, when sent.
+ * `code` is `rate_limit_exceeded` for the request rate, or `operation_quota_exceeded` when an
+ * operation's cap for the account is used up (then `retryAfter` says when it opens again).
+ */
 export class RateLimitError extends KmerHostingError {
   constructor(
     message: string,
@@ -93,6 +97,16 @@ function parseRetryAfter(value: string | null, now = Date.now()): number | undef
   if (Number.isFinite(seconds) && seconds >= 0) return seconds;
   const date = Date.parse(value);
   return Number.isNaN(date) ? undefined : Math.max(0, Math.ceil((date - now) / 1000));
+}
+
+/** True when a 429 answer says the account's quota for the operation is used up: waiting a few seconds will not help. */
+async function isQuotaExceeded(response: Response): Promise<boolean> {
+  try {
+    const payload = await response.clone().json() as ApiErrorBody;
+    return payload?.error?.code === "operation_quota_exceeded";
+  } catch {
+    return false;
+  }
 }
 
 function parseHeaderNumber(value: string | null): number | undefined {
@@ -228,6 +242,8 @@ export class KmerHostingClient {
     list: (options?: RequestOptions) => this.request("GET", "/v1/lxc/instances", undefined, options),
     get: (serviceId: string, options?: RequestOptions) => this.request("GET", `/v1/lxc/instances/${encode(serviceId)}`, undefined, options),
     metrics: (serviceId: string, options?: RequestOptions) => this.request("GET", `/v1/lxc/instances/${encode(serviceId)}/metrics`, undefined, options),
+    /** Last saved usage of each VPS of the account: processor, memory, disk and traffic. */
+    usage: (options?: RequestOptions) => this.request("GET", "/v1/lxc/usage", undefined, options),
     action: (serviceId: string, action: "start" | "restart" | "freeze" | "stop", options?: MutationOptions) => this.mutate("POST", `/v1/lxc/instances/${encode(serviceId)}/actions`, { action }, options),
     changePassword: (serviceId: string, password: string, options?: MutationOptions) => this.mutate("POST", `/v1/lxc/instances/${encode(serviceId)}/password`, { password }, options),
     reinstall: (serviceId: string, distribution: string, options?: MutationOptions) => this.mutate("POST", `/v1/lxc/instances/${encode(serviceId)}/reinstall`, { distribution }, options),
@@ -330,12 +346,16 @@ export class KmerHostingClient {
     });
   }
 
-  /** Sends a request, retrying 429/502/503/504. The same init (including the Idempotency-Key header) is reused on every attempt. */
+  /**
+   * Sends a request, retrying 429/502/503/504. The same init (including the Idempotency-Key header) is reused on every attempt.
+   * A 429 is not retried when the account's quota for the operation is used up, or when `Retry-After` is longer than `maxDelayMs`.
+   */
   private async send(url: string, init: RequestInit): Promise<Response> {
     for (let attempt = 1; ; attempt++) {
       const response = await this.fetchImpl(url, init);
       if (!RETRYABLE_STATUSES.has(response.status) || attempt >= this.maxAttempts || init.signal?.aborted) return response;
       const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+      if (response.status === 429 && ((retryAfter !== undefined && retryAfter * 1000 > this.maxDelayMs) || await isQuotaExceeded(response))) return response;
       const backoff = Math.random() * Math.min(this.maxDelayMs, this.baseDelayMs * 2 ** (attempt - 1));
       const delay = retryAfter === undefined ? backoff : retryAfter * 1000 + Math.random() * 250;
       await response.arrayBuffer().catch(() => undefined);

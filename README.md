@@ -21,9 +21,8 @@
 ---
 
 The official TypeScript client for the [KmerHosting API](https://api.kmerhosting.com/docs).
-Everything a customer can do in the KmerHosting Dashboard for their own account: account, support,
-billing, credit recharges and pending orders, Domains, Email Hosting, Shared Hosting, LXC and KVM
-servers, the partner, reseller and affiliate programs. No dependencies, ESM, typed.
+Manage your KmerHosting services from code: domains, DNS, email, hosting, VPS, billing and support.
+Some actions stay in the Dashboard on purpose. No dependencies, ESM, typed.
 
 ## Install
 
@@ -46,8 +45,8 @@ const ticket = await client.call("support.tickets.create", { body: { subject: "D
 const instance = await client.call("lxc.instances.read", { params: { serviceId: "8c1f0d4e-..." } });
 ```
 
-- **Typed methods:** `account`, `services`, `domains` (DNS, search), `email`, `hosting`, `lxc`,
-  `kvm` and `billing`.
+- **Typed methods:** `account`, `services`, `domains` (DNS, search), `email`, `hosting`, `lxc`
+  (with `lxc.usage()` for every VPS at once), `kvm` and `billing`.
 - **Every operation:** `client.call(name, { params, query, body })` runs any operation by its name
   or `operationId`; `operationsByTag("billing")` lists them. The full list, with fields and scopes,
   is in the [API reference](https://api.kmerhosting.com/docs).
@@ -66,6 +65,22 @@ const instance = await client.call("lxc.instances.read", { params: { serviceId: 
 - **Recharges:** `billing.recharges.create({ amountUsd: 10, gateway: "notchpay" })` returns the
   payment link. `retryOf: [id]` retries failed recharges, `billing.recharges.abandon([id])` drops them.
 
+## Limits
+
+The API keeps a few actions in the Dashboard and caps others, to keep the platform fair for every
+customer:
+
+- **In the Dashboard only:** account security, free plans and the Free VPS, refund requests,
+  payouts, referral codes, partner activation and agreements, and support ratings. Free hosting can
+  be read, upgraded, cancelled or kept through the API; any other change to a free plan answers
+  `403` with the code `free_plan_dashboard_only`.
+- **Quotas per account:** some operations, such as new services, paid changes, credit recharges,
+  support tickets and reinstalls, are capped per day or per hour for all the keys of an account
+  together (the caps are in the [API reference](https://api.kmerhosting.com/docs)). Past the cap the
+  API answers `429` with the code `operation_quota_exceeded` and a `Retry-After` header. The SDK
+  does not retry it: `RateLimitError` carries `code` and `retryAfter` (seconds). Try again after
+  that wait, with a new `idempotencyKey`: the capped answer is kept for the old one.
+
 ## Errors and retries
 
 - **Errors:** `KmerHostingError` carries `status`, `code` (such as `insufficient_scope` or
@@ -73,6 +88,7 @@ const instance = await client.call("lxc.instances.read", { params: { serviceId: 
   refused before anything is sent.
 - **Retries:** `429`, `502`, `503` and `504` are retried 3 times with backoff, honoring
   `Retry-After`; a change keeps the same `Idempotency-Key`. `RateLimitError` adds `retryAfter`.
+  A used-up quota, or a `Retry-After` longer than `maxDelayMs`, is returned at once.
   Tune with `{ retry: { maxAttempts: 5 } }` or turn off with `{ retry: false }`.
 - **Keys:** use the SDK in a trusted server runtime. It never stores a key.
 

@@ -46,6 +46,7 @@ test("maps every public TypeScript SDK operation to the API contract", async () 
     { name: "lxc.list", method: "GET", path: "/v1/lxc/instances", invoke: (c) => c.lxc.list() },
     { name: "lxc.get", method: "GET", path: `/v1/lxc/instances/${id}`, invoke: (c) => c.lxc.get(id) },
     { name: "lxc.metrics", method: "GET", path: `/v1/lxc/instances/${id}/metrics`, invoke: (c) => c.lxc.metrics(id) },
+    { name: "lxc.usage", method: "GET", path: "/v1/lxc/usage", invoke: (c) => c.lxc.usage() },
     { name: "lxc.action", method: "POST", path: `/v1/lxc/instances/${id}/actions`, body: { action: "restart" }, invoke: (c) => c.lxc.action(id, "restart", { idempotencyKey: "lxc-action-1" }) },
     { name: "lxc.snapshots.list", method: "GET", path: `/v1/lxc/instances/${id}/snapshots`, invoke: (c) => c.lxc.snapshots.list(id) },
     { name: "lxc.snapshots.mutate", method: "POST", path: `/v1/lxc/instances/${id}/snapshots`, body: { action: "create", name: "before-upgrade" }, invoke: (c) => c.lxc.snapshots.mutate(id, "create", "before-upgrade", { idempotencyKey: "lxc-snapshot-1" }) },
@@ -88,7 +89,7 @@ test("maps every public TypeScript SDK operation to the API contract", async () 
       if (call.body !== undefined) expect(await request.json(), call.name).toEqual(call.body);
     }
   }
-  expect(calls).toHaveLength(48);
+  expect(calls).toHaveLength(49);
 });
 
 test("preserves structured API errors for SDK callers", async () => {
@@ -220,6 +221,29 @@ test("throws RateLimitError carrying retryAfter after the last attempt", async (
   expect(requests).toHaveLength(3);
 });
 
+test("does not retry a used-up operation quota or a Retry-After longer than maxDelayMs", async () => {
+  const quota = () => Response.json({ error: { code: "operation_quota_exceeded", message: "The daily quota of this operation is used up.", request_id: "q1" } }, { status: 429, headers: { "Retry-After": "3600" } });
+  const capped = retryClient([quota], { maxDelayMs: 1_000_000_000 });
+  const error = await capped.client.call("lxc.instances.reinstall", { params: { serviceId: id }, body: { distribution: "debian-12" } }).catch((caught) => caught);
+  expect(error).toBeInstanceOf(RateLimitError);
+  expect(error.code).toBe("operation_quota_exceeded");
+  expect(error.retryAfter).toBe(3600);
+  expect(capped.requests).toHaveLength(1);
+  expect(capped.waits).toHaveLength(0);
+
+  const long = retryClient([limited("120")]);
+  await expect(long.client.account.get()).rejects.toBeInstanceOf(RateLimitError);
+  expect(long.requests).toHaveLength(1);
+});
+
+test("keeps the code of an operation that stays in the Dashboard", async () => {
+  const { client, requests } = retryClient([() => Response.json({ error: { code: "free_plan_dashboard_only", message: "Free plans are managed in the Dashboard.", request_id: "f1" } }, { status: 403 })]);
+  const error = await client.lxc.setAutoRenew(id, true).catch((caught) => caught);
+  expect(error).toBeInstanceOf(KmerHostingError);
+  expect(error).toMatchObject({ status: 403, code: "free_plan_dashboard_only", requestId: "f1" });
+  expect(requests).toHaveLength(1);
+});
+
 test("does not retry other errors and can be disabled", async () => {
   const forbidden = retryClient([() => Response.json({ error: { code: "insufficient_scope", message: "no", request_id: "r" } }, { status: 403 })]);
   await expect(forbidden.client.account.get()).rejects.toBeInstanceOf(KmerHostingError);
@@ -279,4 +303,12 @@ test("lists operations by tag and tells purchases apart", () => {
   expect(spendsCredit(findOperation("billing.orders.pay")!)).toBe(true);
   expect(spendsCredit(findOperation("billing.recharges.create")!)).toBe(false);
   expect(findOperation("billing.recharges.create")!.fields.map((field) => field.name)).toContain("retryOf");
+});
+
+test("leaves out the operations that stay in the Dashboard", () => {
+  for (const name of ["referral.attach", "support.tickets.rate", "billing.refunds.create", "partner.activate", "affiliate.payouts.request"]) {
+    expect(findOperation(name), name).toBeUndefined();
+  }
+  expect(findOperation("lxc.usage")).toMatchObject({ method: "GET", path: "/v1/lxc/usage", write: false });
+  expect(findOperation("lxc.domains.create")!.fields.map((field) => field.name)).not.toContain("free");
 });
