@@ -4082,11 +4082,6 @@ export const OPERATIONS: readonly Operation[] = [
     "name": "targetPort",
     "type": "integer",
     "required": false
-   },
-   {
-    "name": "free",
-    "type": "boolean",
-    "required": false
    }
   ]
  },
