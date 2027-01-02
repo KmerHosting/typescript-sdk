@@ -41,7 +41,7 @@ const client = new KmerHostingClient(); // KMERHOSTING_API_KEY, or { apiKey }
 
 const domains = await client.domains.list();
 const orders = await client.billing.orders.list();
-const ticket = await client.call("support.tickets.create", { body: { subject: "DNS", message: "Hello" } });
+const ticket = await client.call("support.tickets.create", { body: { recipient: "support@kmerhosting.com", subject: "DNS", message: "Hello" } });
 const instance = await client.call("lxc.instances.read", { params: { serviceId: "8c1f0d4e-..." } });
 ```
 
